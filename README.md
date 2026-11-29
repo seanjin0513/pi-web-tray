@@ -18,6 +18,17 @@
 
 更新全局 Pi CLI **不会**更新网页内使用的 Pi 依赖；后者随 `@agegr/pi-web` 一起升级。Pi 的配置和会话目录沿用上游默认设置，不迁移数据。服务只监听本机，不提供开机自启或应用自身的自动更新。
 
+## 相关项目与致谢
+
+本仓库只是一个独立的托盘启动器，不修改、不重打包也不托管 [Pi Web](https://github.com/agegr/pi-web) 的代码，与上游项目没有隶属关系。实际运行的是下面两个包：
+
+| 项目 | 作用 | 仓库 |
+| --- | --- | --- |
+| Pi Web（`@agegr/pi-web`） | 网页界面本体，本应用负责启动、停止和更新它 | [agegr/pi-web](https://github.com/agegr/pi-web) |
+| Pi CLI（`@earendil-works/pi-coding-agent`） | Pi Web 背后的 Pi 运行时 | [earendil-works/pi](https://github.com/earendil-works/pi) |
+
+应用图标与托盘图标沿用 Pi Web 的 TUI 像素 logo（coral / blue / yellow 三色块），并按原样保留。两个上游项目与本项目均以 MIT 许可证发布，图标部分的版权归 Pi Web 作者，详见 [LICENSE](LICENSE)。遇到 Pi Web 或 Pi 本身的问题，请到上游仓库反馈；本应用只负责启动与更新。
+
 ## 开发与打包
 
 在本目录运行，需 Rust 1.88+、Node.js 22.19+ 和对应平台的 [Tauri 系统依赖](https://v2.tauri.app/start/prerequisites/)。Windows 使用 MSVC，Linux 需要 GTK3、WebKitGTK 4.1、AppIndicator 等构建依赖（见工作流）。应用不创建 WebView，Windows 安装包也不下载 WebView2。

@@ -2,6 +2,10 @@ MIT License
 
 Copyright (c) 2026 Sean
 
+本仓库只包含托盘启动器本身。图标（应用图标与托盘图标，源自 Pi Web 的 TUI 像素 logo）
+取自上游 Pi Web 项目 https://github.com/agegr/pi-web ，版权归其作者，同样以 MIT 许可发布：
+Copyright (c) Pi Web contributors
+
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
 in the Software without restriction, including without limitation the rights
