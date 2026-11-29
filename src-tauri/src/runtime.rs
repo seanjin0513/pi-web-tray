@@ -135,7 +135,11 @@ impl Runtime {
         read_package(&expected, package)
     }
 
-    pub fn latest(&self, package: Package) -> Result<Version> {
+    pub fn versions(&self, package: Package) -> Result<(Installed, Version)> {
+        Ok((self.installed(package)?, self.latest(package)?))
+    }
+
+    fn latest(&self, package: Package) -> Result<Version> {
         let name = format!("{}@latest", package.name());
         let output = run(
             self.npm_command([

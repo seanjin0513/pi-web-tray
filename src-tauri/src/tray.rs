@@ -4,6 +4,7 @@ use std::{
     time::Duration,
 };
 
+use semver::Version;
 use tauri::{
     AppHandle, Manager, RunEvent, Wry,
     menu::{Menu, MenuItem, PredefinedMenuItem},
@@ -13,7 +14,7 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
 use crate::{
     process::Result,
-    runtime::{Package, Runtime},
+    runtime::{Installed, Package, Runtime},
     service::{Service, URL},
 };
 
@@ -126,6 +127,14 @@ pub fn run() {
             builder.build(app)?;
 
             let app = app.handle().clone();
+            let update_app = app.clone();
+            thread::spawn(move || {
+                if let Ok(runtime) = Runtime::find()
+                    && let Some(notice) = startup_update_notice(|package| runtime.versions(package))
+                {
+                    alert(&update_app, "发现更新", notice, MessageDialogKind::Info);
+                }
+            });
             thread::spawn(move || {
                 let mut service = Service::default();
                 dispatch(&app, &items, &mut service, Action::Start);
@@ -208,10 +217,30 @@ fn dispatch(app: &AppHandle, items: &Items, service: &mut Service, action: Actio
     false
 }
 
+fn startup_update_notice(
+    versions: impl Fn(Package) -> Result<(Installed, Version)>,
+) -> Option<String> {
+    let updates: Vec<_> = [Package::Pi, Package::Web]
+        .into_iter()
+        .filter_map(|package| {
+            let (installed, latest) = versions(package).ok()?;
+            latest
+                .cmp_precedence(&installed.version)
+                .is_gt()
+                .then(|| format!("{}：{} → {latest}", package.label(), installed.version))
+        })
+        .collect();
+    (!updates.is_empty()).then(|| {
+        format!(
+            "{}\n\n如需安装，请在托盘菜单中选择对应的「检查并更新」。",
+            updates.join("\n")
+        )
+    })
+}
+
 fn check(app: &AppHandle, items: &Items, service: &mut Service, package: Package) -> Result<()> {
     let runtime = Runtime::find()?;
-    let previous = runtime.installed(package)?;
-    let latest = runtime.latest(package)?;
+    let (previous, latest) = runtime.versions(package)?;
     let label = package.label();
     let internal = previous
         .internal_pi
@@ -223,7 +252,7 @@ fn check(app: &AppHandle, items: &Items, service: &mut Service, package: Package
         "当前版本：{}\nnpm 稳定版：{latest}{internal}",
         previous.version
     );
-    if latest <= previous.version {
+    if !latest.cmp_precedence(&previous.version).is_gt() {
         alert(app, label, versions, MessageDialogKind::Info);
         return Ok(());
     }
@@ -299,4 +328,41 @@ fn alert(app: &AppHandle, title: &str, message: String, kind: MessageDialogKind)
         .title(title)
         .kind(kind)
         .show(|_| {});
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn versions(current: &str, latest: &str) -> Result<(Installed, Version)> {
+        Ok((
+            Installed {
+                entry: Default::default(),
+                version: Version::parse(current).unwrap(),
+                internal_pi: None,
+            },
+            Version::parse(latest).unwrap(),
+        ))
+    }
+
+    #[test]
+    fn startup_notice_only_lists_available_updates() {
+        let notice = startup_update_notice(|package| match package {
+            Package::Pi => Err("not installed".into()),
+            Package::Web => versions("0.9.0", "0.18.0"),
+        });
+        let notice = notice.unwrap();
+        assert!(notice.contains("Pi Web：0.9.0 → 0.18.0"));
+        assert!(!notice.contains("Pi CLI"));
+
+        let notice = startup_update_notice(|_| versions("1.0.0", "1.1.0")).unwrap();
+        assert!(notice.contains("Pi CLI：1.0.0 → 1.1.0\nPi Web：1.0.0 → 1.1.0"));
+
+        let notice = startup_update_notice(|package| match package {
+            Package::Pi => versions("1.0.0", "1.0.0+build"),
+            Package::Web => versions("2.0.0", "1.0.0"),
+        });
+        assert!(notice.is_none());
+        assert!(startup_update_notice(|_| Err("offline".into())).is_none());
+    }
 }
