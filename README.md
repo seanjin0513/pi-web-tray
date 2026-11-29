@@ -31,7 +31,7 @@ npx --yes @tauri-apps/cli@2.12.6 build --bundles deb -- --locked    # Ubuntu/Deb
 
 三个包分别在目标系统上构建，默认输出到 `src-tauri/target/release/bundle/`；GitHub Actions 的构建结果在该次运行的 Artifacts 中下载。macOS 安装包未做 Developer ID 签名或公证，Windows 安装包未做 Authenticode 签名。
 
-应用与托盘共用根目录的 `icon.svg`；macOS 菜单栏也保留原色。换图后运行 `npx --yes @tauri-apps/cli@2.12.6 icon icon.svg --output <临时目录>`，更新 `src-tauri/icons/` 中已有的四个文件，再重新打包。
+应用与托盘共用根目录的 `icon.svg`；透明底、无背景色块，macOS 菜单栏也保留原色。换图后运行 `npx --yes @tauri-apps/cli@2.12.6 icon icon.svg --output <临时目录>`，更新 `src-tauri/icons/` 中已有的四个文件，再重新打包。
 
 ### 桌面验收
 
