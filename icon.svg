@@ -1,8 +1,4 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120">
-  <!-- 透明底：应用图标与托盘图标共用这一份，不画背景色块和 shine，
-       只保留 pi 官方 TUI logo 位图（coral #E48A7A / blue #4F8EB3 / yellow #EAB65D），
-       10 格与 src/renderer/src/components/app/piTuiLogoData.ts 逐格一致；
-       76px 居中（x=y=(120-76)/2=22），每格 19px。 -->
   <g transform="translate(22, 22)">
     <svg viewBox="0 0 4 4" width="76" height="76" shape-rendering="crispEdges">
       <rect x="0" y="0" width="1" height="1" fill="#E48A7A"/>
