@@ -4,10 +4,11 @@ use std::{
     time::Duration,
 };
 
+use inputbox::{InputBox, InputMode};
 use semver::Version;
 use tauri::{
     AppHandle, Manager, RunEvent, Wry,
-    menu::{Menu, MenuItem, PredefinedMenuItem},
+    menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem},
     tray::TrayIconBuilder,
 };
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
@@ -15,7 +16,7 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use crate::{
     process::Result,
     runtime::{Installed, Package, Runtime},
-    service::{Service, URL},
+    service::{PORT, Service, URL},
 };
 
 #[derive(Clone, Copy)]
@@ -24,6 +25,9 @@ enum Action {
     Open,
     Restart,
     Stop,
+    ToggleRemote,
+    SetRemotePassword,
+    RemoteInfo,
     Check(Package),
     Quit,
 }
@@ -35,6 +39,9 @@ impl Action {
             "open" => Self::Open,
             "restart" => Self::Restart,
             "stop" => Self::Stop,
+            "remote" => Self::ToggleRemote,
+            "set-password" => Self::SetRemotePassword,
+            "remote-info" => Self::RemoteInfo,
             "check-pi" => Self::Check(Package::Pi),
             "check-web" => Self::Check(Package::Web),
             "quit" => Self::Quit,
@@ -50,6 +57,9 @@ struct Items {
     start: MenuItem<Wry>,
     restart: MenuItem<Wry>,
     stop: MenuItem<Wry>,
+    remote: CheckMenuItem<Wry>,
+    set_password: MenuItem<Wry>,
+    remote_info: MenuItem<Wry>,
     pi: MenuItem<Wry>,
     web: MenuItem<Wry>,
     quit: MenuItem<Wry>,
@@ -62,6 +72,12 @@ impl Items {
         let _ = self.start.set_enabled(!busy && !service.is_started());
         let _ = self.restart.set_enabled(!busy && service.is_started());
         let _ = self.stop.set_enabled(!busy && service.is_started());
+        let _ = self.remote.set_checked(service.allows_remote());
+        let _ = self.remote.set_enabled(!busy);
+        let _ = self.set_password.set_enabled(!busy);
+        let _ = self
+            .remote_info
+            .set_enabled(!busy && service.allows_remote());
         let _ = self.pi.set_enabled(!busy);
         let _ = self.web.set_enabled(!busy);
         let _ = self.quit.set_enabled(!busy);
@@ -89,6 +105,16 @@ pub fn run() {
                 start: item("start", "启动服务", false)?,
                 restart: item("restart", "重启服务", false)?,
                 stop: item("stop", "停止服务", false)?,
+                remote: CheckMenuItem::with_id(
+                    app,
+                    "remote",
+                    "允许其他设备访问",
+                    false,
+                    false,
+                    None::<&str>,
+                )?,
+                set_password: item("set-password", "设置远程访问密码…", false)?,
+                remote_info: item("remote-info", "查看远程访问信息…", false)?,
                 pi: item("check-pi", "检查并更新 Pi CLI…", false)?,
                 web: item("check-web", "检查并更新 Pi Web…", false)?,
                 quit: item("quit", "退出 Pi Web Tray", false)?,
@@ -103,6 +129,9 @@ pub fn run() {
                     &items.start,
                     &items.restart,
                     &items.stop,
+                    &items.remote,
+                    &items.set_password,
+                    &items.remote_info,
                     &service_separator,
                     &items.pi,
                     &items.web,
@@ -136,7 +165,13 @@ pub fn run() {
                 }
             });
             thread::spawn(move || {
-                let mut service = Service::default();
+                let mut service = match Service::load() {
+                    Ok(service) => service,
+                    Err(error) => {
+                        alert(&app, "远程访问设置", error, MessageDialogKind::Error);
+                        Service::default()
+                    }
+                };
                 dispatch(&app, &items, &mut service, Action::Start);
                 loop {
                     match rx.recv_timeout(Duration::from_secs(1)) {
@@ -174,6 +209,9 @@ pub fn run() {
 fn start(service: &mut Service) -> Result<()> {
     let runtime = Runtime::find()?;
     let web = runtime.installed(Package::Web)?;
+    if service.allows_remote() {
+        web.require_remote_support()?;
+    }
     service.start(runtime.command(&web))
 }
 
@@ -183,6 +221,9 @@ fn dispatch(app: &AppHandle, items: &Items, service: &mut Service, action: Actio
         Action::Open => "打开浏览器…",
         Action::Restart => "重启中…",
         Action::Stop | Action::Quit => "停止中…",
+        Action::ToggleRemote => "切换远程访问…",
+        Action::SetRemotePassword => "设置密码…",
+        Action::RemoteInfo => "读取远程访问信息…",
         Action::Check(_) => "检查更新中…",
     };
     items.show(phase, true, service);
@@ -196,9 +237,17 @@ fn dispatch(app: &AppHandle, items: &Items, service: &mut Service, action: Actio
         }),
         Action::Restart => service.stop().and_then(|_| start(service)),
         Action::Stop | Action::Quit => service.stop(),
+        Action::ToggleRemote => toggle_remote(app, service),
+        Action::SetRemotePassword => set_remote_password(app, service),
+        Action::RemoteInfo => {
+            remote_info(app, service);
+            Ok(())
+        }
         Action::Check(package) => check(app, items, service, package),
     };
-    let status = if service.is_ready() {
+    let status = if service.is_ready() && service.allows_remote() {
+        "运行中 · 允许其他设备访问 · :30141"
+    } else if service.is_ready() {
         "运行中 · 127.0.0.1:30141"
     } else if result.is_err() {
         "操作失败"
@@ -215,6 +264,151 @@ fn dispatch(app: &AppHandle, items: &Items, service: &mut Service, action: Actio
         Ok(()) => {}
     }
     false
+}
+
+fn toggle_remote(app: &AppHandle, service: &mut Service) -> Result<()> {
+    if service.allows_remote() {
+        let restart = service.is_started();
+        if restart {
+            service.stop()?;
+        }
+        service.disable_remote()?;
+        if restart {
+            start(service)?;
+        }
+        return Ok(());
+    }
+
+    if !service.has_password() {
+        let Some(password) = ask_password()? else {
+            return Ok(());
+        };
+        service.set_password(password)?;
+    }
+    if !app
+        .dialog()
+        .message("开启后，同一网络中能连接本机的设备可以凭密码使用 Pi Web，并通过代理执行本机命令。\n\n连接使用 HTTP，内容和密码未经加密。请仅在可信网络或 VPN 中启用，不要直接暴露到互联网。\n\n运行中的服务会重启，当前任务会中断。是否开启？")
+        .title("允许其他设备访问")
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom("开启".into(), "取消".into()))
+        .blocking_show()
+    {
+        return Ok(());
+    }
+
+    let runtime = Runtime::find()?;
+    runtime.installed(Package::Web)?.require_remote_support()?;
+    let restart = service.is_started();
+    if restart {
+        service.stop()?;
+    }
+    service.enable_remote()?;
+    if restart && let Err(error) = start(service) {
+        service.disable_remote()?;
+        return match start(service) {
+            Ok(()) => Err(format!("远程访问开启失败，已恢复仅本机访问。\n{error}")),
+            Err(restore) => Err(format!(
+                "远程访问开启失败，本机服务也未能恢复。\n{error}\n\n{restore}"
+            )),
+        };
+    }
+    remote_info(app, service);
+    Ok(())
+}
+
+fn set_remote_password(app: &AppHandle, service: &mut Service) -> Result<()> {
+    let Some(password) = ask_password()? else {
+        return Ok(());
+    };
+    let was_remote = service.allows_remote();
+    let restart = service.is_started();
+    if restart {
+        service.stop()?;
+    }
+    service.set_password(password)?;
+    if restart && let Err(error) = start(service) {
+        if was_remote {
+            service.disable_remote()?;
+        }
+        return match start(service) {
+            Ok(()) => Err(format!("密码已保存，但服务未能按原状态启动。\n{error}")),
+            Err(restore) => Err(format!(
+                "密码已保存，服务也未能恢复。\n{error}\n\n{restore}"
+            )),
+        };
+    }
+    if was_remote {
+        remote_info(app, service);
+    } else {
+        alert(
+            app,
+            "远程访问密码",
+            "密码已保存。开启「允许其他设备访问」后即可使用。".into(),
+            MessageDialogKind::Info,
+        );
+    }
+    Ok(())
+}
+
+fn ask_password() -> Result<Option<String>> {
+    let Some(password) = InputBox::new()
+        .title("设置远程访问密码")
+        .prompt("请输入至少 8 个字符的密码。")
+        .mode(InputMode::Password)
+        .ok_label("下一步")
+        .cancel_label("取消")
+        .show()
+        .map_err(|error| format!("无法打开密码输入框：{error}"))?
+    else {
+        return Ok(None);
+    };
+    if password.chars().count() < 8 || password.chars().any(char::is_control) {
+        return Err("密码至少需要 8 个字符，且不能包含换行或控制字符。".into());
+    }
+    let Some(confirmation) = InputBox::new()
+        .title("确认远程访问密码")
+        .prompt("请再次输入相同密码。")
+        .mode(InputMode::Password)
+        .ok_label("保存")
+        .cancel_label("取消")
+        .show()
+        .map_err(|error| format!("无法打开密码输入框：{error}"))?
+    else {
+        return Ok(None);
+    };
+    if password != confirmation {
+        return Err("两次输入的密码不一致。".into());
+    }
+    Ok(Some(password))
+}
+
+fn remote_info(app: &AppHandle, service: &Service) {
+    let Some(password) = service.remote_password() else {
+        return;
+    };
+    let addresses = Runtime::find().and_then(|runtime| runtime.remote_addresses());
+    let addresses = match addresses {
+        Ok(addresses) if !addresses.is_empty() => addresses
+            .iter()
+            .map(|address| format!("http://{address}:{PORT}"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        Ok(_) => "暂未发现可供其他设备访问的 IPv4 地址，请检查网络连接。".into(),
+        Err(error) => format!("无法读取访问地址：{error}"),
+    };
+    let state = if service.is_ready() {
+        "在其他设备的浏览器中打开以上地址，使用下方密码登录。"
+    } else {
+        "服务当前未运行，请先从托盘启动服务。"
+    };
+    alert(
+        app,
+        "远程访问信息",
+        format!(
+            "{addresses}\n\n{state}\n\n访问密码：\n{password}\n\n密码保存在本机应用数据目录中。关闭远程访问后仍会保留，重新开启时继续使用。\nHTTP 未加密，请仅在可信网络或 VPN 中使用。"
+        ),
+        MessageDialogKind::Info,
+    );
 }
 
 fn startup_update_notice(

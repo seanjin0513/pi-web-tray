@@ -2,6 +2,7 @@ use std::{
     env,
     ffi::OsString,
     fs,
+    net::Ipv4Addr,
     path::{Path, PathBuf},
     process::Command,
     time::Duration,
@@ -53,6 +54,18 @@ pub struct Installed {
     pub entry: PathBuf,
     pub version: Version,
     pub internal_pi: Option<String>,
+}
+
+impl Installed {
+    pub fn require_remote_support(&self) -> Result<()> {
+        // 0.25.0 is the audited baseline for authentication and preview-secret rotation.
+        if self.version < Version::new(0, 25, 0) {
+            return Err(
+                "远程访问已核实支持 Pi Web 0.25.0 及以上版本，请先从托盘更新 Pi Web。".into(),
+            );
+        }
+        Ok(())
+    }
 }
 
 impl Runtime {
@@ -135,11 +148,21 @@ impl Runtime {
         read_package(&expected, package)
     }
 
+    pub fn remote_addresses(&self) -> Result<Vec<Ipv4Addr>> {
+        let mut command = self.node_command();
+        command.args([
+            "-e",
+            "const entries = Object.values(require('node:os').networkInterfaces()).flat(); process.stdout.write(JSON.stringify([...new Set(entries.filter(entry => entry && entry.family === 'IPv4' && !entry.internal).map(entry => entry.address))]))",
+        ]);
+        let output = run(command, "读取本机网络地址", Duration::from_secs(5))?;
+        serde_json::from_str(&output).map_err(|_| "本机网络地址无效。".into())
+    }
+
     pub fn versions(&self, package: Package) -> Result<(Installed, Version)> {
         Ok((self.installed(package)?, self.latest(package)?))
     }
 
-    fn latest(&self, package: Package) -> Result<Version> {
+    pub fn latest(&self, package: Package) -> Result<Version> {
         let name = format!("{}@latest", package.name());
         let output = run(
             self.npm_command([
